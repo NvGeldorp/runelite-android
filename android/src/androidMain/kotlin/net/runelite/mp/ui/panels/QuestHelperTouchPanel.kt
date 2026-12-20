@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -70,12 +71,25 @@ internal object QuestHelperTouch
         catch (_: Throwable) { false }
 
     fun plugin(): Any? = RuneLiteAccess.registeredPluginByName(PLUGIN_CLASS)
+
+    /** Set after a filter change so the quest list is re-read on the next poll. */
+    @Volatile var listDirty = false
 }
 
 internal data class QhRequirement(val text: String, val met: Boolean?)
 internal data class QhStep(val text: String, val current: Boolean)
 internal data class QhSection(val header: String, val steps: List<QhStep>, val current: Boolean)
-internal data class QhQuestRow(val name: String, val state: String, val quest: Any)
+internal data class QhQuestRow(val name: String, val state: String, val helper: Any)
+internal data class QhOption(val value: String, val label: String)
+internal data class QhDropdown(val key: String, val title: String, val options: List<QhOption>, val selected: String?)
+/** state: 0 = not filtered, 1 = hide quests needing/rewarding the skill, 2 = only quests rewarding it. */
+internal data class QhSkill(val name: String, val state: Int, val icon: androidx.compose.ui.graphics.ImageBitmap?)
+internal data class QhPicker(
+    val sections: List<Pair<String?, List<QhQuestRow>>>,
+    val dropdowns: List<QhDropdown>,
+    val skills: List<QhSkill>,
+    val showCompleted: Boolean,
+)
 
 internal data class QhSnapshot(
     val questName: String,
@@ -174,27 +188,137 @@ private fun readSnapshot(plugin: Any): QhSnapshot?
     )
 }
 
-private fun readQuestList(plugin: Any): List<QhQuestRow>
+private const val QH_GROUP = "questhelper"
+private const val QH_VARS_GROUP = "questhelpervars"
+
+private fun titleCase(name: String): String =
+    name.lowercase().split('_').joinToString(" ").replaceFirstChar { it.uppercase() }
+
+private val skillIcons = HashMap<String, androidx.compose.ui.graphics.ImageBitmap?>()
+
+private fun skillIcon(skill: net.runelite.api.Skill): androidx.compose.ui.graphics.ImageBitmap? =
+    skillIcons.getOrPut(skill.name) {
+        try
+        {
+            val img = RuneLiteAccess.instance(net.runelite.client.game.SkillIconManager::class.java)
+                ?.getSkillImage(skill, false) ?: return@getOrPut null
+            val px = IntArray(img.width * img.height)
+            img.getRGB(0, 0, img.width, img.height, px, 0, img.width)
+            val bmp = android.graphics.Bitmap.createBitmap(img.width, img.height, android.graphics.Bitmap.Config.ARGB_8888)
+            bmp.setPixels(px, 0, img.width, 0, 0, img.width, img.height)
+            bmp.asImageBitmap()
+        }
+        catch (_: Throwable) { null }
+    }
+
+private fun staticCall(loader: ClassLoader, cls: String, method: String, vararg args: Any?): Any? =
+    try
+    {
+        val c = loader.loadClass(cls)
+        val m = c.methods.firstOrNull { it.name == method && it.parameterCount == args.size && java.lang.reflect.Modifier.isStatic(it.modifiers) }
+        m?.invoke(null, *args)
+    }
+    catch (_: Throwable) { null }
+
+/**
+ * Same pipeline as quest-helper's QuestManager.updateQuestList: its filter, difficulty,
+ * completed-quests, skill/reward/league filters and ordering, grouped in its sections.
+ */
+@Suppress("UNCHECKED_CAST")
+private fun readPicker(plugin: Any): QhPicker
 {
+    val loader = plugin.javaClass.classLoader!!
     val client = Refl.call(plugin, "getClient")
-    val configManager = Refl.call(plugin, "getConfigManager")
-    val enumClass = try { plugin.javaClass.classLoader?.loadClass("com.questhelper.questinfo.QuestHelperQuest") }
-        catch (_: Throwable) { null } ?: return emptyList()
-    return enumClass.enumConstants?.toList().orEmpty().mapNotNull { quest ->
-        if (quest == null || Refl.call(quest, "isDeveloperQuest") == true) return@mapNotNull null
-        if (Refl.call(quest, "getQuestHelper") == null) return@mapNotNull null
-        val name = Refl.call(quest, "getName") as? String ?: return@mapNotNull null
-        val state = (Refl.call(quest, "getState", client, configManager) ?: Refl.call(quest, "getState", client))
-            ?.toString() ?: "NOT_STARTED"
-        QhQuestRow(name, state, quest)
-    }.sortedBy { it.name.lowercase() }
+    val config = Refl.call(plugin, "getConfig")
+    val configManager = Refl.call(plugin, "getConfigManager") as? net.runelite.client.config.ConfigManager
+    val dev = Refl.call(plugin, "isDeveloperMode") == true
+
+    val filter = Refl.call(config, "filterListBy") as? java.util.function.Predicate<Any>
+    val difficulty = Refl.call(config, "difficulty") as? java.util.function.Predicate<Any>
+    val ordering = Refl.call(config, "orderListBy")
+    val helpers = Refl.list(staticCall(loader, "com.questhelper.questinfo.QuestHelperQuest", "getQuestHelpers", dev))
+    fun passes(cls: String, method: String, h: Any) = staticCall(loader, cls, method, h) != false
+    val filtered = helpers.filter { h ->
+        (filter?.test(h) != false) && (difficulty?.test(h) != false) &&
+            passes("com.questhelper.questhelpers.QuestDetails", "showCompletedQuests", h) &&
+            passes("com.questhelper.config.SkillFiltering", "passesSkillFilter", h) &&
+            passes("com.questhelper.config.RewardFiltering", "passesRewardFilter", h) &&
+            passes("com.questhelper.config.LeagueFiltering", "passesLeagueFilter", h)
+    }.let { list -> (ordering as? Comparator<Any>)?.let { list.sortedWith(it) } ?: list }
+
+    fun row(h: Any): QhQuestRow?
+    {
+        val quest = Refl.call(h, "getQuest") ?: return null
+        val name = (Refl.call(h, "getDisplayedQuestName") ?: Refl.call(quest, "getName")) as? String ?: return null
+        val state = (Refl.call(quest, "getState", client, configManager) ?: Refl.call(quest, "getState", client))?.toString() ?: "NOT_STARTED"
+        return QhQuestRow(name, state, h)
+    }
+
+    val sectionFilters = (Refl.call(ordering, "getSections") as? Array<*>)?.filterNotNull().orEmpty()
+    val sections = if (sectionFilters.isEmpty()) listOf(null to filtered.mapNotNull(::row))
+    else sectionFilters.mapNotNull { f ->
+        val pred = f as? java.util.function.Predicate<Any> ?: return@mapNotNull null
+        val rows = filtered.filter { pred.test(it) }.mapNotNull(::row)
+        if (rows.isEmpty()) null else (Refl.call(f, "getDisplayName") as? String) to rows
+    }
+
+    fun enumOptions(cls: String, only: Array<*>? = null): List<QhOption>
+    {
+        val values = only?.toList() ?: try { loader.loadClass(cls).enumConstants?.toList() } catch (_: Throwable) { null } ?: emptyList()
+        return values.filterNotNull().map { v ->
+            val name = (v as Enum<*>).name
+            QhOption(name, (Refl.call(v, "getDisplayName") as? String) ?: titleCase(name))
+        }
+    }
+    val dropdowns = listOf(
+        QhDropdown("filterListBy", "Filter",
+            enumOptions("com.questhelper.QuestHelperConfig\$QuestFilter",
+                staticCall(loader, "com.questhelper.QuestHelperConfig\$QuestFilter", "displayFilters") as? Array<*>),
+            (Refl.call(config, "filterListBy") as? Enum<*>)?.name),
+        QhDropdown("questDifficulty", "Moeilijkheid",
+            enumOptions("com.questhelper.questhelpers.QuestDetails\$Difficulty"),
+            (Refl.call(config, "difficulty") as? Enum<*>)?.name),
+        QhDropdown("orderListBy", "Volgorde",
+            enumOptions("com.questhelper.QuestHelperConfig\$QuestOrdering"),
+            (ordering as? Enum<*>)?.name),
+    )
+
+    val skills = net.runelite.api.Skill.values().map { skill ->
+        val n = skill.getName()
+        val state = when
+        {
+            configManager?.getConfiguration(QH_VARS_GROUP, "skillfilter$n") == "true" -> 1
+            configManager?.getConfiguration(QH_VARS_GROUP, "rewardfilter$n") == "true" -> 2
+            else -> 0
+        }
+        QhSkill(n, state, skillIcon(skill))
+    }
+    return QhPicker(sections, dropdowns, skills, Refl.call(config, "showCompletedQuests") == true)
 }
 
 private fun startQuest(plugin: Any, row: QhQuestRow)
 {
     val manager = Refl.call(plugin, "getQuestManager") ?: return
-    val helper = Refl.call(row.quest, "getQuestHelper") ?: return
-    Refl.call(manager, "startUpQuest", helper, false)
+    Refl.call(manager, "startUpQuest", row.helper, false)
+}
+
+private fun setQhConfig(group: String, key: String, value: String)
+{
+    Thread {
+        try { RuneLiteAccess.instance(net.runelite.client.config.ConfigManager::class.java)?.setConfiguration(group, key, value) }
+        catch (t: Throwable) { android.util.Log.w("QuestHelperTouch", "Config $key failed", t) }
+    }.start()
+}
+
+/** Same cycle as quest-helper's skill buttons: off → hide quests with the skill → only quests rewarding it → off. */
+private fun cycleSkill(skill: QhSkill)
+{
+    when (skill.state)
+    {
+        0 -> setQhConfig(QH_VARS_GROUP, "skillfilter${skill.name}", "true")
+        1 -> { setQhConfig(QH_VARS_GROUP, "skillfilter${skill.name}", "false"); setQhConfig(QH_VARS_GROUP, "rewardfilter${skill.name}", "true") }
+        else -> setQhConfig(QH_VARS_GROUP, "rewardfilter${skill.name}", "false")
+    }
 }
 
 private fun stopQuest(plugin: Any)
@@ -230,7 +354,7 @@ internal fun QuestHelperPanelHost(key: String)
 private fun QuestHelperTouchPanel()
 {
     var snapshot by remember { mutableStateOf<QhSnapshot?>(null) }
-    var quests by remember { mutableStateOf<List<QhQuestRow>>(emptyList()) }
+    var picker by remember { mutableStateOf<QhPicker?>(null) }
     var pluginMissing by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
 
@@ -245,16 +369,19 @@ private fun QuestHelperTouchPanel()
                 {
                     val snap = onClientThread { readSnapshot(plugin) }
                     snapshot = snap
-                    // The quest list only matters while no quest runs; refresh it every 5 s.
-                    if (snap == null && listAge > 5_000)
+                    // The quest list only matters while no quest runs; refresh it every 3 s, or
+                    // right away after a filter changed.
+                    if (snap == null && (listAge > 3_000 || QuestHelperTouch.listDirty))
                     {
-                        quests = onClientThread { readQuestList(plugin) } ?: quests
+                        QuestHelperTouch.listDirty = false
+                        picker = onClientThread { readPicker(plugin) } ?: picker
                         listAge = 0
                     }
                 }
                 loaded = true
             }
-            delay(600)
+            // Poll quickly for a moment after a filter change (the config write is async).
+            repeat(6) { if (!QuestHelperTouch.listDirty) delay(100) }
             listAge += 600
         }
     }
@@ -269,7 +396,7 @@ private fun QuestHelperTouchPanel()
             !loaded -> Message("Laden...")
             pluginMissing -> Message("Quest Helper staat niet aan. Zet hem aan in de Plugin Hub of bij Plugins.")
             snapshot != null -> ActiveQuest(snapshot!!)
-            else -> QuestPicker(quests)
+            else -> QuestPicker(picker)
         }
     }
 }
@@ -462,46 +589,99 @@ private fun RequirementLine(req: QhRequirement)
 }
 
 @Composable
-private fun QuestPicker(quests: List<QhQuestRow>)
+private fun QuestPicker(picker: QhPicker?)
 {
     var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf("ALL") }
+    var stateFilter by remember { mutableStateOf("ALL") }
+    var showSkills by remember { mutableStateOf(false) }
     var starting by remember { mutableStateOf<String?>(null) }
 
-    Column(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .padding(8.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
-                .background(RlPalette.MediumGray)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-        ) {
-            if (query.isEmpty()) Text("Zoek een quest...", color = RlPalette.TextDisabled, fontSize = 16.sp)
-            BasicTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                textStyle = TextStyle(color = RlPalette.TextPrimary, fontSize = 16.sp),
-                cursorBrush = SolidColor(RlPalette.BrandOrange),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("ALL" to "Alles", "IN_PROGRESS" to "Bezig", "NOT_STARTED" to "Nieuw", "FINISHED" to "Klaar").forEach { (value, label) ->
-                FilterChip(label, filter == value) { filter = value }
+    if (picker == null)
+    {
+        Message("Questlijst laden... Log in als dit lang duurt.")
+        return
+    }
+
+    fun changed(group: String, key: String, value: String)
+    {
+        setQhConfig(group, key, value)
+        QuestHelperTouch.listDirty = true
+    }
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        // Quest-helper's own dropdowns: filter, difficulty and ordering.
+        item {
+            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                picker.dropdowns.forEach { dd ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(dd.title, color = RlPalette.TextSecondary, fontSize = 14.sp, modifier = Modifier.width(96.dp))
+                        Dropdown(dd, Modifier.weight(1f)) { value -> changed(QH_GROUP, dd.key, value) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(if (showSkills) "Skill-filter ▲" else "Skill-filter ▼", picker.skills.any { it.state != 0 }) { showSkills = !showSkills }
+                    FilterChip("Voltooide tonen", picker.showCompleted) {
+                        changed(QH_GROUP, "showCompletedQuests", (!picker.showCompleted).toString())
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        val shown = quests.filter {
-            (filter == "ALL" || it.state == filter) && (query.isBlank() || it.name.contains(query.trim(), ignoreCase = true))
-        }
-        if (quests.isEmpty())
+        if (showSkills)
         {
-            Message("Questlijst laden... Log in als dit lang duurt.")
-            return@Column
+            item {
+                Column(Modifier.padding(horizontal = 8.dp)) {
+                    Text("Tik: grijs = alles · rood = quests met deze skill verbergen · groen = alleen quests die xp geven",
+                        color = RlPalette.TextSecondary, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    picker.skills.chunked(6).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            row.forEach { skill -> SkillButton(skill, Modifier.weight(1f)) { cycleSkill(skill); QuestHelperTouch.listDirty = true } }
+                            repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+            }
         }
-        LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Column(Modifier.padding(8.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(RlPalette.MediumGray)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                ) {
+                    if (query.isEmpty()) Text("Zoek een quest...", color = RlPalette.TextDisabled, fontSize = 16.sp)
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = RlPalette.TextPrimary, fontSize = 16.sp),
+                        cursorBrush = SolidColor(RlPalette.BrandOrange),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("ALL" to "Alles", "IN_PROGRESS" to "Bezig", "NOT_STARTED" to "Nieuw", "FINISHED" to "Klaar").forEach { (value, label) ->
+                        FilterChip(label, stateFilter == value) { stateFilter = value }
+                    }
+                }
+            }
+        }
+        picker.sections.forEach { (header, rows) ->
+            val shown = rows.filter {
+                (stateFilter == "ALL" || it.state == stateFilter) && (query.isBlank() || it.name.contains(query.trim(), ignoreCase = true))
+            }
+            if (shown.isEmpty()) return@forEach
+            if (header != null)
+            {
+                item {
+                    Text(header, color = RlPalette.BrandOrange, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.fillMaxWidth().background(RlPalette.DarkerGray).padding(horizontal = 14.dp, vertical = 10.dp))
+                }
+            }
             itemsIndexed(shown) { _, row ->
                 val stateColor = when (row.state)
                 {
@@ -521,11 +701,68 @@ private fun QuestPicker(quests: List<QhQuestRow>)
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(row.name, color = stateColor, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    if (starting == row.name) Text("starten...", color = RlPalette.TextSecondary, fontSize = 13.sp)
+                    Text(if (starting == row.name) "starten..." else "›", color = RlPalette.TextSecondary, fontSize = if (starting == row.name) 13.sp else 22.sp)
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(RlPalette.DividerSoft))
             }
         }
+        if (picker.sections.all { it.second.isEmpty() })
+        {
+            item { Message("Geen quests met deze filters.") }
+        }
+    }
+}
+
+@Composable
+private fun Dropdown(dd: QhDropdown, modifier: Modifier, onPick: (String) -> Unit)
+{
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(RlPalette.MediumGray)
+                .border(1.dp, RlPalette.SurfaceBorder, RoundedCornerShape(6.dp))
+                .clickable { open = true }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(dd.options.firstOrNull { it.value == dd.selected }?.label ?: "-", color = RlPalette.TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text("▼", color = RlPalette.TextSecondary, fontSize = 13.sp)
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            dd.options.forEach { option ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(option.label, fontSize = 16.sp) },
+                    onClick = { open = false; onPick(option.value) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkillButton(skill: QhSkill, modifier: Modifier, onClick: () -> Unit)
+{
+    val bg = when (skill.state)
+    {
+        1 -> Color(0xFF7A2A2A)
+        2 -> Color(0xFF2A6A2A)
+        else -> RlPalette.MediumGray
+    }
+    Box(
+        modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        val icon = skill.icon
+        if (icon != null) androidx.compose.foundation.Image(icon, contentDescription = skill.name, modifier = Modifier.height(26.dp).width(26.dp))
+        else Text(skill.name.take(3), color = RlPalette.TextPrimary, fontSize = 12.sp)
     }
 }
 
