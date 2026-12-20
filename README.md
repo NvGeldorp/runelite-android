@@ -1,3 +1,17 @@
+# runelite-android (eigen build: Quest Helper touch-paneel)
+
+Dit is een fork van [zeruth/runelite-android](https://github.com/zeruth/runelite-android) met:
+
+- een **touchvriendelijk Quest Helper-paneel** (`android/.../ui/panels/QuestHelperTouchPanel.kt`) in plaats van het
+  gerasterde desktop-paneel: huidige stap groot bovenaan, gesprekskeuzes, benodigdheden met ✓/✗, uitklapbare
+  onderdelen en een questlijst met zoeken en filters. De knop "Origineel" toont het oude paneel.
+- geen automatische updates naar de officiële release (die zou deze build overschrijven);
+- elke push naar `main` bouwt een APK en zet die op de Releases-pagina.
+
+Installeren: verwijder eerst de officiële RuneLite-app (andere handtekening), installeer dan de APK uit Releases.
+
+---
+
 # runelite-android
 
 An unofficial Android port of [RuneLite](https://runelite.net), the open-source Old School RuneScape client, packaged as a standalone APK (`net.runelite.mp`).
