@@ -155,7 +155,18 @@ object WindowImpl
             }
             key != null ->
             {
-                net.runelite.mp.ui.panels.PluginPanelHost(key)
+                // Quest-helper gets a native touch panel instead of its rasterised Swing sidebar.
+                val isQuestHelper = androidx.compose.runtime.produceState<Boolean?>(null, key) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        net.runelite.mp.ui.panels.QuestHelperTouch.isQuestHelperKey(key)
+                    }
+                }.value
+                when (isQuestHelper)
+                {
+                    true -> net.runelite.mp.ui.panels.QuestHelperPanelHost(key)
+                    false -> net.runelite.mp.ui.panels.PluginPanelHost(key)
+                    null -> {}
+                }
             }
         }
     }

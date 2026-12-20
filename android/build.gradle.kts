@@ -853,7 +853,7 @@ if (androidSdkAvailable) {
             // SignatureGuard inside the APK reads this and refuses to boot if the
             // installed APK's signing key doesn't match (e.g. someone disassembled,
             // patched, and re-signed it with a different cert).
-            buildConfigField("String", "EXPECTED_SIGNING_SHA256", "\"1A207D8B2E29791E56E1750EDE6A32CA56AA10FB7AD36DA1E3DDF12B7BFB8E7E\"")
+            buildConfigField("String", "EXPECTED_SIGNING_SHA256", "\"$expectedReleaseSigSha\"")
         }
         // Debug builds normally set debuggable=true which enables CheckJNI — wraps every
         // JNI call (AwtNative.blit/fillRect, Float.floatToRawIntBits, etc.) in validation

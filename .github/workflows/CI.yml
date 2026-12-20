@@ -55,7 +55,7 @@ jobs:
 
       - name: Resolve release version
         id: version
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.repository == 'zeruth/runelite-android' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -72,8 +72,9 @@ jobs:
       # and SignatureGuard refuses to boot anything not signed with the production cert —
       # so refuse to publish rather than ship an APK that can't start. Non-publishing runs
       # build the same release APK debug-signed.
+      # Own fork: always sign with the fork's own key, so each new APK installs over the last one.
       - name: Configure release signing
-        if: steps.version.outputs.publish == 'true'
+        if: steps.version.outputs.publish == 'true' || github.repository != 'zeruth/runelite-android'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -131,6 +132,8 @@ jobs:
   # a hub plugin update can fail it on a commit that changed nothing. It still reports as
   # a check on every push and PR, and can be run by hand from the Actions tab.
   hub-compat:
+    # ~40 min cold; only worth running upstream.
+    if: github.repository == 'zeruth/runelite-android'
     runs-on: ubuntu-24.04
 
     env:

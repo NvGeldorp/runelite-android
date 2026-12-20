@@ -48,6 +48,9 @@ internal object UpdateChecker
     /** The latest published release if it is newer than this build, else null. */
     fun newerRelease(): Release?
     {
+        // Own build (Quest Helper touch panel): never auto-install upstream releases over it.
+        // Their APK is signed with a different key and would replace this build's changes.
+        if (true) return null
         return try
         {
             val json = JSONObject(get("$API/releases/latest"))
