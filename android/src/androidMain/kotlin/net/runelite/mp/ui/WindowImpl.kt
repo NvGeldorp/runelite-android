@@ -248,7 +248,7 @@ object WindowImpl
                 when (isQuestHelper)
                 {
                     true -> net.runelite.mp.ui.panels.QuestHelperPanelHost(key)
-                    false -> net.runelite.mp.ui.panels.PluginPanelHost(key)
+                    false -> net.runelite.mp.ui.panels.PluginPanelWithTouchOption(key)
                     null -> {}
                 }
             }
