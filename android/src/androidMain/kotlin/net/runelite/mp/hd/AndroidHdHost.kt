@@ -48,6 +48,7 @@ object AndroidHdHost : AndroidSupport.Host {
             config.setConfiguration("runelite-mp", "hdPrototypeDefaults", "3")
         }
         migrateConfiguration(config)
+        HdAutoQuality.start(pm, config)
     }
     fun migrateConfiguration(config: ConfigManager) {
         // 1.6 changes these persisted booleans to DEFAULT/ON/OFF. Preserve explicit

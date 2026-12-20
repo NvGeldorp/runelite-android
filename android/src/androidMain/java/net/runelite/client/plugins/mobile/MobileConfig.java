@@ -69,6 +69,19 @@ public interface MobileConfig extends Config
 		description = "Short vibration when a long press opens the right-click menu.", section = touch, position = 4)
 	default boolean longPressVibrate() { return true; }
 
+	@ConfigSection(name = "117 HD", description = "Automatic 117 HD quality", position = 3)
+	String hd = "hd";
+
+	@ConfigItem(keyName = "hdAutoQuality", name = "Auto quality",
+		description = "While 117 HD is on, adjust its resolution, anti-aliasing, shadows, draw distance and lights to hold the target FPS.",
+		section = hd, position = 0)
+	default boolean hdAutoQuality() { return true; }
+
+	@Range(min = 15, max = 120)
+	@ConfigItem(keyName = "hdTargetFps", name = "Target FPS",
+		description = "Frame rate auto quality aims for.", section = hd, position = 1)
+	default int hdTargetFps() { return 30; }
+
 	@ConfigSection(name = "Pinned keys", description = "Keys shown on the mobile toolbar", position = 3)
 	String pinnedKeys = "pinnedKeys";
 
