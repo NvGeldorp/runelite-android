@@ -4,6 +4,7 @@ import net.runelite.client.config.Config;
 import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
 import net.runelite.client.config.ConfigSection;
+import net.runelite.client.config.Range;
 
 @ConfigGroup(MobileConfig.GROUP)
 public interface MobileConfig extends Config
@@ -41,6 +42,32 @@ public interface MobileConfig extends Config
 	@ConfigItem(keyName = "movableTabsScale", name = "Movable tabs scale", description = "Saved pinch size", hidden = true)
 	default int movableTabsScale() { return 100; }
 
+
+	@ConfigSection(name = "Touch", description = "Side panel and long-press behaviour", position = 2)
+	String touch = "touch";
+
+	@Range(min = 200, max = 480)
+	@ConfigItem(keyName = "panelWidth", name = "Panel width (dp)",
+		description = "Width of the side panel. You can also drag the panel's left edge.", section = touch, position = 0)
+	default int panelWidth() { return 256; }
+
+	@ConfigItem(keyName = "panelOverlay", name = "Panel over the game",
+		description = "Show the side panel on top of the game instead of shrinking the game next to it.", section = touch, position = 1)
+	default boolean panelOverlay() { return false; }
+
+	@Range(min = 40, max = 100)
+	@ConfigItem(keyName = "panelOpacity", name = "Panel opacity (%)",
+		description = "How solid the panel is when it is shown over the game.", section = touch, position = 2)
+	default int panelOpacity() { return 85; }
+
+	@Range(min = 0, max = 1500)
+	@ConfigItem(keyName = "longPressMs", name = "Long-press time (ms)",
+		description = "How long to hold for a right-click. 0 uses the Android setting.", section = touch, position = 3)
+	default int longPressMs() { return 0; }
+
+	@ConfigItem(keyName = "longPressVibrate", name = "Vibrate on right-click",
+		description = "Short vibration when a long press opens the right-click menu.", section = touch, position = 4)
+	default boolean longPressVibrate() { return true; }
 
 	@ConfigSection(name = "Pinned keys", description = "Keys shown on the mobile toolbar", position = 3)
 	String pinnedKeys = "pinnedKeys";

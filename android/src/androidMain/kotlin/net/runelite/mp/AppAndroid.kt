@@ -183,6 +183,8 @@ fun AndroidApp() {
  */
 @Composable
 private fun GameViewport(modifier: Modifier = Modifier) {
+    // For the right-click vibration in the touch gesture loop below.
+    val hapticView = androidx.compose.ui.platform.LocalView.current
     var bitmap: Bitmap? by remember { mutableStateOf(null) }
     var imageBitmap: ImageBitmap? by remember { mutableStateOf(null) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
@@ -415,9 +417,11 @@ private fun GameViewport(modifier: Modifier = Modifier) {
                 }
             }
             .pointerInput(Unit) {
-                val longPressMs = android.view.ViewConfiguration.getLongPressTimeout().toLong()
                 val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
+                    // Mobile → Touch → Long-press time; 0 keeps the Android setting. Read per gesture so a change applies at once.
+                    val longPressMs = net.runelite.mp.ui.bridge.TouchSettings.current.longPressMs.takeIf { it > 0 }?.toLong()
+                        ?: android.view.ViewConfiguration.getLongPressTimeout().toLong()
                     val down = awaitFirstDown(requireUnconsumed = false)
                     // Mouse and touchpad presses belong to MouseBridge; awaitEachGesture then
                     // waits for every pointer to come up before looking for the next touch.
@@ -460,6 +464,9 @@ private fun GameViewport(modifier: Modifier = Modifier) {
                             // the touchscreen has to fold all three into one held gesture.
                             fired = true
                             dispatchClick(lastPos, boxSize, BUTTON3)
+                            if (net.runelite.mp.ui.bridge.TouchSettings.current.longPressVibrate) {
+                                hapticView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                            }
                             val openPos = lastPos
                             var menuPos = lastPos
                             var dragged = false

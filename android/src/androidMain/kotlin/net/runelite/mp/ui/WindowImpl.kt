@@ -2,6 +2,7 @@ package net.runelite.mp.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,6 +52,9 @@ object WindowImpl
 {
     private val ICON_WIDTH = 52.dp
     private val CONTENT_WIDTH = 256.dp
+    private val GRIP_WIDTH = 14.dp
+    /** How far past the minimum width a drag must go before it closes the panel. */
+    private const val CLOSE_OVERSHOOT_DP = 60
 
     /** First launch shows the game with NO panel open — user explicitly taps a nav
      *  icon to reveal one. Avoids slamming the plugin list on top of every fresh boot. */
@@ -89,29 +95,39 @@ object WindowImpl
     @Composable
     fun Window(gameContent: @Composable () -> Unit)
     {
+        val touch = net.runelite.mp.ui.bridge.TouchSettings.settings.value
+        // Chrome (content panel + icon strip) doesn't render at all until
+        // the splash dismisses — otherwise the user sees a pinned sidebar
+        // floating beside the boot splash during the long initial load.
+        // None at all on a watch: the screen is too small to share, and the phone
+        // configures it instead (WatchLink / WatchConfigServer).
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val isWatch = remember { net.runelite.mp.update.UpdateGate.isWatch(context) }
+        val showChrome = bootComplete.value && !isWatch
+        val panelOpen = showChrome && selectedKey.value != null
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             Row(Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     gameContent()
+                    // Overlay mode: the panel floats over the right edge of the game, which
+                    // keeps its full size instead of shrinking beside the panel.
+                    if (panelOpen && touch.panelOverlay)
+                    {
+                        RuneLiteMenuTheme {
+                            PanelFrame(
+                                widthDp = touch.panelWidthDp,
+                                alpha = touch.panelOpacity,
+                                modifier = Modifier.align(Alignment.CenterEnd),
+                            )
+                        }
+                    }
                 }
-                // Chrome (content panel + icon strip) doesn't render at all until
-                // the splash dismisses — otherwise the user sees a pinned sidebar
-                // floating beside the boot splash during the long initial load.
-                // None at all on a watch: the screen is too small to share, and the phone
-                // configures it instead (WatchLink / WatchConfigServer).
-                val context = androidx.compose.ui.platform.LocalContext.current
-                val isWatch = remember { net.runelite.mp.update.UpdateGate.isWatch(context) }
-                if (bootComplete.value && !isWatch)
+                if (showChrome)
                 {
                     RuneLiteMenuTheme {
-                        // Reserve a content column for the selected plugin panel.
-                        val key = selectedKey.value
-                        val renderCompose = key != null
-                        if (renderCompose)
+                        if (panelOpen && !touch.panelOverlay)
                         {
-                            Box(Modifier.width(CONTENT_WIDTH).fillMaxHeight()) {
-                                ContentPanel()
-                            }
+                            PanelFrame(widthDp = touch.panelWidthDp, alpha = 1f, modifier = Modifier)
                         }
                         NavIconStrip(
                             width = ICON_WIDTH,
@@ -123,6 +139,74 @@ object WindowImpl
                         )
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * The open panel plus a grip on its left edge: drag the grip to resize the panel, or
+     * swipe it to the right to close the panel. The frame swallows touches on its empty
+     * areas so they never fall through to the game underneath in overlay mode.
+     */
+    @Composable
+    private fun PanelFrame(widthDp: Int, alpha: Float, modifier: Modifier)
+    {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val dragWidth = remember { mutableStateOf<Float?>(null) }
+        val shownWidth = (dragWidth.value ?: widthDp.toFloat())
+            .coerceIn(net.runelite.mp.ui.bridge.TouchSettings.MIN_PANEL_WIDTH.toFloat(),
+                net.runelite.mp.ui.bridge.TouchSettings.MAX_PANEL_WIDTH.toFloat())
+        Row(
+            modifier
+                .fillMaxHeight()
+                .graphicsLayer { this.alpha = alpha }
+                .pointerInput(Unit) {
+                    awaitPointerEventScope { while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final) }
+                },
+        ) {
+            Box(
+                Modifier
+                    .width(GRIP_WIDTH)
+                    .fillMaxHeight()
+                    .background(RlPalette.DarkerGray)
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragWidth.value = null },
+                            onDragEnd = {
+                                val raw = dragWidth.value
+                                dragWidth.value = null
+                                if (raw != null)
+                                {
+                                    if (raw < net.runelite.mp.ui.bridge.TouchSettings.MIN_PANEL_WIDTH - CLOSE_OVERSHOOT_DP)
+                                    {
+                                        selectedKey.value = null
+                                    }
+                                    else
+                                    {
+                                        net.runelite.mp.ui.bridge.TouchSettings.saveWidth(raw.toInt())
+                                    }
+                                }
+                            },
+                            onDragCancel = { dragWidth.value = null },
+                        ) { change, delta ->
+                            change.consume()
+                            val start = dragWidth.value ?: net.runelite.mp.ui.bridge.TouchSettings.current.panelWidthDp.toFloat()
+                            // Dragging left widens the panel; dragging right narrows and, past the minimum, closes it.
+                            dragWidth.value = start - with(density) { delta.toDp().value }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .width(4.dp)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(RlPalette.TextDisabled)
+                )
+            }
+            Box(Modifier.width(shownWidth.dp).fillMaxHeight()) {
+                ContentPanel()
             }
         }
     }

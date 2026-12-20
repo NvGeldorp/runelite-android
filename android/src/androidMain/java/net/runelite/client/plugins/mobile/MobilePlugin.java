@@ -53,6 +53,7 @@ public class MobilePlugin extends Plugin
 		overlayManager.add(inventoryOverlay);
 		MobileDisplaySettings.setPortrait(config.forceVertical());
 		PinnedKeys.INSTANCE.update(config);
+		net.runelite.mp.ui.bridge.TouchSettings.INSTANCE.update(config);
 	}
 
 	@Override
@@ -91,6 +92,7 @@ public class MobilePlugin extends Plugin
 		{
 			MobileDisplaySettings.setPortrait(config.forceVertical());
 			PinnedKeys.INSTANCE.update(config);
+			net.runelite.mp.ui.bridge.TouchSettings.INSTANCE.update(config);
 		}
 	}
 
