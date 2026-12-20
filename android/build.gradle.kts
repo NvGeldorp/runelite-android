@@ -787,8 +787,16 @@ if (androidSdkAvailable) {
 
         signingConfigs {
             getByName("debug") {
-                // AGP creates a debug keystore at ~/.android/debug.keystore on first
-                // build; nothing extra to do here.
+                // Own fork: a fixed debug keystore checked into the repo, so every CI build is
+                // signed with the same key and installs over the previous one. It is a debug
+                // key (standard "android" passwords), not a secret.
+                val forkKeystore = rootProject.file("android/fork-debug.keystore")
+                if (forkKeystore.exists()) {
+                    storeFile = forkKeystore
+                    storePassword = "android"
+                    keyAlias = "androiddebugkey"
+                    keyPassword = "android"
+                }
             }
             if (haveReleaseSigning) {
                 create("release") {
