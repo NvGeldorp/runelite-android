@@ -16,7 +16,9 @@ import rs117.hd.HdPluginConfig
  * falls short, and carefully back up when there is headroom. A level that proved too heavy
  * becomes a ceiling for a while, so the quality doesn't keep bouncing.
  *
- * Only the settings in [LEVELS] are touched; everything else stays the user's.
+ * Only the settings in [LEVELS] are touched; everything else stays the user's. Draw distance is
+ * deliberately not among them: it changes what you can see, not just how good it looks, so it
+ * stays whatever the user set in 117 HD.
  */
 internal object HdAutoQuality
 {
@@ -31,17 +33,17 @@ internal object HdAutoQuality
     /** Lightest to heaviest. Values are 117 HD config keys and enum names. */
     private val LEVELS: List<Map<String, String>> = listOf(
         mapOf("sceneResolutionScale" to "25", "antiAliasingMode" to "DISABLED", "shadowMode" to "OFF",
-            "shadowResolution" to "RES_1024", "drawDistance" to "25", "dynamicLights" to "NONE"),
+            "shadowResolution" to "RES_1024", "dynamicLights" to "NONE"),
         mapOf("sceneResolutionScale" to "35", "antiAliasingMode" to "DISABLED", "shadowMode" to "FAST",
-            "shadowResolution" to "RES_1024", "drawDistance" to "30", "dynamicLights" to "NONE"),
+            "shadowResolution" to "RES_1024", "dynamicLights" to "NONE"),
         mapOf("sceneResolutionScale" to "50", "antiAliasingMode" to "MSAA_2", "shadowMode" to "DETAILED",
-            "shadowResolution" to "RES_1024", "drawDistance" to "35", "dynamicLights" to "NONE"),
+            "shadowResolution" to "RES_1024", "dynamicLights" to "NONE"),
         mapOf("sceneResolutionScale" to "65", "antiAliasingMode" to "MSAA_2", "shadowMode" to "DETAILED",
-            "shadowResolution" to "RES_2048", "drawDistance" to "40", "dynamicLights" to "FEW"),
+            "shadowResolution" to "RES_2048", "dynamicLights" to "FEW"),
         mapOf("sceneResolutionScale" to "80", "antiAliasingMode" to "MSAA_4", "shadowMode" to "DETAILED",
-            "shadowResolution" to "RES_2048", "drawDistance" to "50", "dynamicLights" to "FEW"),
+            "shadowResolution" to "RES_2048", "dynamicLights" to "FEW"),
         mapOf("sceneResolutionScale" to "100", "antiAliasingMode" to "MSAA_4", "shadowMode" to "DETAILED",
-            "shadowResolution" to "RES_4096", "drawDistance" to "60", "dynamicLights" to "SOME"),
+            "shadowResolution" to "RES_4096", "dynamicLights" to "SOME"),
     )
     private const val LEVEL_KEY = "hdAutoLevel"
 

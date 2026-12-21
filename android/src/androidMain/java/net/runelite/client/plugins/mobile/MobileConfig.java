@@ -73,7 +73,7 @@ public interface MobileConfig extends Config
 	String hd = "hd";
 
 	@ConfigItem(keyName = "hdAutoQuality", name = "Auto quality",
-		description = "While 117 HD is on, adjust its resolution, anti-aliasing, shadows, draw distance and lights to hold the target FPS.",
+		description = "While 117 HD is on, adjust its resolution, anti-aliasing, shadows and lights to hold the target FPS. Draw distance stays as you set it.",
 		section = hd, position = 0)
 	default boolean hdAutoQuality() { return true; }
 

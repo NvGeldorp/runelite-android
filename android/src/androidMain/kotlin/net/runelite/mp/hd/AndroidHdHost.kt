@@ -47,9 +47,24 @@ object AndroidHdHost : AndroidSupport.Host {
             config.setConfiguration(HdPluginConfig.CONFIG_GROUP, "tiledLighting", "true")
             config.setConfiguration("runelite-mp", "hdPrototypeDefaults", "3")
         }
+        // Low memory mode made 117 HD load only the vanilla 104x104 tile scene (expanded map
+        // loading forced to 0), so the map simply ended about 50 tiles out whatever the draw
+        // distance was. Phones with plenty of RAM can load the extra chunks like desktop does.
+        if (config.getConfiguration("runelite-mp", "hdPrototypeDefaults") == "3") {
+            if (totalRamGb() >= 8) {
+                config.setConfiguration(HdPluginConfig.CONFIG_GROUP, "lowMemoryMode", "false")
+                config.setConfiguration(HdPluginConfig.CONFIG_GROUP, "expandedMapLoadingChunks", "3")
+            }
+            config.setConfiguration("runelite-mp", "hdPrototypeDefaults", "4")
+        }
         migrateConfiguration(config)
         HdAutoQuality.start(pm, config)
     }
+    private fun totalRamGb(): Long = try {
+        java.io.File("/proc/meminfo").useLines { lines ->
+            lines.first { it.startsWith("MemTotal:") }.split(Regex("\\s+"))[1].toLong() / (1024 * 1024)
+        }
+    } catch (_: Exception) { 0 }
     fun migrateConfiguration(config: ConfigManager) {
         // 1.6 changes these persisted booleans to DEFAULT/ON/OFF. Preserve explicit
         // choices, including OFF, instead of letting enum parsing fall back to defaults.
