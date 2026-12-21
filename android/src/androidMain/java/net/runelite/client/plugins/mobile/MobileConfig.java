@@ -69,6 +69,22 @@ public interface MobileConfig extends Config
 		description = "Short vibration when a long press opens the right-click menu.", section = touch, position = 4)
 	default boolean longPressVibrate() { return true; }
 
+	@ConfigItem(keyName = "navHidden", name = "Hide icon bar",
+		description = "Hide the plugin icon bar. A small tab stays at the right edge; tap it to show the bar again.", section = touch, position = 5)
+	default boolean navHidden() { return false; }
+
+	@ConfigItem(keyName = "navTransparent", name = "Transparent icon bar",
+		description = "Draw the plugin icon bar over the game with a see-through background, so the game keeps its full width.", section = touch, position = 6)
+	default boolean navTransparent() { return false; }
+
+	@Range(min = 0, max = 100)
+	@ConfigItem(keyName = "navOpacity", name = "Icon bar opacity (%)",
+		description = "How solid the icon bar's background is when it is transparent. The icons stay fully visible.", section = touch, position = 7)
+	default int navOpacity() { return 40; }
+
+	@ConfigItem(keyName = "navOrder", name = "Icon order", description = "Order of the plugin icons, set by long-press dragging", hidden = true)
+	default String navOrder() { return ""; }
+
 	@ConfigSection(name = "117 HD", description = "Automatic 117 HD quality", position = 3)
 	String hd = "hd";
 

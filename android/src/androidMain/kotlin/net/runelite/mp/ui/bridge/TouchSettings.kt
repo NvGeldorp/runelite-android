@@ -20,6 +20,13 @@ object TouchSettings
         /** 0 = use Android's long-press timeout. */
         val longPressMs: Int = 0,
         val longPressVibrate: Boolean = true,
+        /** Icon bar collapsed to a small tab at the right edge. */
+        val navHidden: Boolean = false,
+        /** Icon bar drawn over the game with a see-through background. */
+        val navTransparent: Boolean = false,
+        val navOpacity: Float = 0.4f,
+        /** Icon tooltips in the order the user dragged them into; unknown icons follow. */
+        val navOrder: List<String> = emptyList(),
     )
 
     const val MIN_PANEL_WIDTH = 200
@@ -41,27 +48,53 @@ object TouchSettings
             panelOpacity = config.panelOpacity().coerceIn(40, 100) / 100f,
             longPressMs = config.longPressMs().coerceIn(0, 1500),
             longPressVibrate = config.longPressVibrate(),
+            navHidden = config.navHidden(),
+            navTransparent = config.navTransparent(),
+            navOpacity = config.navOpacity().coerceIn(0, 100) / 100f,
+            navOrder = decodeOrder(config.navOrder()),
         )
         current = next
         handler.post { settings.value = next }
     }
 
+    private const val ORDER_SEPARATOR = "|"
+
+    private fun decodeOrder(raw: String?): List<String> =
+        raw.orEmpty().split(ORDER_SEPARATOR).filter { it.isNotEmpty() }
+
     /** Saves a width picked by dragging the panel edge (applies through [update]). */
     fun saveWidth(widthDp: Int)
     {
         val width = widthDp.coerceIn(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH)
-        val next = current.copy(panelWidthDp = width)
+        store(current.copy(panelWidthDp = width), "panelWidth", width.toString())
+    }
+
+    /** Hides or shows the icon bar from the bar itself (applies through [update]). */
+    fun saveNavHidden(hidden: Boolean)
+    {
+        store(current.copy(navHidden = hidden), "navHidden", hidden.toString())
+    }
+
+    /** Saves the icon order after a long-press drag. Call on the main thread. */
+    fun saveNavOrder(order: List<String>)
+    {
+        val clean = order.filter { it.isNotEmpty() && !it.contains(ORDER_SEPARATOR) }
+        store(current.copy(navOrder = clean), "navOrder", clean.joinToString(ORDER_SEPARATOR))
+    }
+
+    private fun store(next: Settings, key: String, value: String)
+    {
         current = next
         settings.value = next
         Thread {
             try
             {
                 RuneLiteAccess.instance(ConfigManager::class.java)
-                    ?.setConfiguration(MobileConfig.GROUP, "panelWidth", width.toString())
+                    ?.setConfiguration(MobileConfig.GROUP, key, value)
             }
             catch (t: Throwable)
             {
-                android.util.Log.w("TouchSettings", "Saving panel width failed", t)
+                android.util.Log.w("TouchSettings", "Saving $key failed", t)
             }
         }.start()
     }

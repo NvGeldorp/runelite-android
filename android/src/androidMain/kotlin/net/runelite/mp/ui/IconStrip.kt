@@ -18,13 +18,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +39,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +55,7 @@ import net.runelite.mp.ui.bridge.ModifierState
 import net.runelite.mp.ui.bridge.KeyDispatch
 import net.runelite.mp.ui.bridge.NavBarBridge
 import net.runelite.mp.ui.bridge.NavEntry
+import net.runelite.mp.ui.bridge.TouchSettings
 
 /** Special key used for the built-in "Plugins" icon (our Compose plugin list).
  *  Not registered through RuneLite's ClientToolbar — we synthesise it locally. */
@@ -66,6 +78,8 @@ internal fun NavIconStrip(
     width: androidx.compose.ui.unit.Dp,
     selected: String?,
     onSelect: (String?) -> Unit,
+    /** Background opacity when the bar floats over the game; null for the solid bar. */
+    overlayAlpha: Float? = null,
 )
 {
     val pluginsIcon = remember {
@@ -93,12 +107,18 @@ internal fun NavIconStrip(
     val pins = PinnedKeys.settings.value
     BoxWithConstraints(Modifier.width(width).fillMaxHeight()) {
         val maxKeysHeight = maxHeight * 0.5f
+        val barBg = if (overlayAlpha == null) RlPalette.DarkerGray else RlPalette.DarkerGray.copy(alpha = overlayAlpha)
+        val barBorder = if (overlayAlpha == null) RlPalette.SurfaceBorder else RlPalette.SurfaceBorder.copy(alpha = overlayAlpha)
         Column(
             modifier = Modifier
                 .width(width)
                 .fillMaxHeight()
-                .background(RlPalette.DarkerGray)
-                .border(1.dp, RlPalette.SurfaceBorder),
+                .background(barBg)
+                .border(1.dp, barBorder)
+                // Over the game, the bar's empty spots must not pass taps through to it.
+                .pointerInput(Unit) {
+                    awaitPointerEventScope { while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final) }
+                },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(4.dp))
@@ -140,41 +160,144 @@ internal fun NavIconStrip(
                 }
                 Spacer(Modifier.height(4.dp))
             }
-            // RL-registered nav buttons. The list scrolls when it overflows the column height.
-            LazyColumn(
+            // RL-registered nav buttons in the user's order. Long-press an icon and drag it
+            // to move it; the order is saved by tooltip. The list scrolls when it overflows.
+            ReorderableNavIcons(
+                entries = entries,
+                order = TouchSettings.settings.value.navOrder,
+                selected = selected,
+                onSelect = onSelect,
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                items(entries, key = { it.key }) { entry ->
-                    val isActive = selected == entry.key
-                    IconButton(
-                        label = entry.initial,
-                        tooltip = entry.tooltip,
-                        active = isActive,
-                        iconBitmap = entry.icon,
-                    ) {
-                        if (isActive)
-                        {
-                            // Re-tapping closes the selected panel.
-                            onSelect(null)
+            )
+            if (pins.atBottom) PinnedKeyChips(pins.keys, maxKeysHeight)
+            // Collapse the bar to a small tab at the screen edge.
+            ModifierChip(label = "»", state = false) { TouchSettings.saveNavHidden(true) }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+/** Saved tooltips first, in the saved order; icons the user never moved follow in RuneLite's order. */
+private fun applyNavOrder(entries: List<NavEntry>, order: List<String>): List<NavEntry>
+{
+    if (order.isEmpty()) return entries
+    val rank = HashMap<String, Int>()
+    order.forEachIndexed { i, tooltip -> rank.putIfAbsent(tooltip, i) }
+    return entries.withIndex()
+        .sortedWith(compareBy({ rank[it.value.tooltip] ?: (order.size + it.index) }, { it.index }))
+        .map { it.value }
+}
+
+private val NAV_ICON_SIZE = 32.dp
+private val NAV_ICON_GAP = 2.dp
+
+@Composable
+private fun ReorderableNavIcons(
+    entries: List<NavEntry>,
+    order: List<String>,
+    selected: String?,
+    onSelect: (String?) -> Unit,
+    modifier: Modifier,
+)
+{
+    val ordered = applyNavOrder(entries.toList(), order)
+    val currentOrdered by rememberUpdatedState(ordered)
+    val currentOrder by rememberUpdatedState(order)
+    // While dragging, the live order; null otherwise.
+    var dragList by remember { mutableStateOf<List<NavEntry>?>(null) }
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(0f) }
+    val lastDragEnd = remember { longArrayOf(0L) }
+    val haptic = LocalHapticFeedback.current
+    val stepPx = with(LocalDensity.current) { (NAV_ICON_SIZE + NAV_ICON_GAP).toPx() }
+
+    fun finishDrag()
+    {
+        val list = dragList
+        dragList = null
+        dragKey = null
+        dragOffset = 0f
+        lastDragEnd[0] = System.currentTimeMillis()
+        if (list != null && list.map { it.key } != currentOrdered.map { it.key })
+        {
+            // Keep saved positions of icons that are not registered right now.
+            val shownTooltips = list.map { it.tooltip }
+            TouchSettings.saveNavOrder(shownTooltips + currentOrder.filter { it !in shownTooltips })
+        }
+    }
+
+    val shown = dragList ?: ordered
+    Column(
+        modifier.verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(NAV_ICON_GAP),
+    ) {
+        shown.forEach { entry ->
+            key(entry.key) {
+                val isActive = selected == entry.key
+                val isDragged = dragKey == entry.key
+                IconButton(
+                    label = entry.initial,
+                    tooltip = entry.tooltip,
+                    active = isActive || isDragged,
+                    iconBitmap = entry.icon,
+                    modifier = Modifier
+                        .zIndex(if (isDragged) 1f else 0f)
+                        .graphicsLayer {
+                            translationY = if (isDragged) dragOffset else 0f
+                            val scale = if (isDragged) 1.15f else 1f
+                            scaleX = scale
+                            scaleY = scale
                         }
-                        else
-                        {
-                            if (entry.hasPanel)
-                            {
-                                // The shared host owns rendering and activation of the original panel.
-                                onSelect(entry.key)
+                        .pointerInput(entry.key) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    dragList = currentOrdered
+                                    dragKey = entry.key
+                                    dragOffset = 0f
+                                },
+                                onDragEnd = { finishDrag() },
+                                onDragCancel = { finishDrag() },
+                            ) { change, amount ->
+                                change.consume()
+                                val list = dragList?.toMutableList() ?: return@detectDragGesturesAfterLongPress
+                                dragOffset += amount.y
+                                val i = list.indexOfFirst { it.key == entry.key }
+                                if (i < 0) return@detectDragGesturesAfterLongPress
+                                if (dragOffset > stepPx / 2 && i < list.lastIndex)
+                                {
+                                    list.add(i + 1, list.removeAt(i))
+                                    dragOffset -= stepPx
+                                    dragList = list
+                                }
+                                else if (dragOffset < -stepPx / 2 && i > 0)
+                                {
+                                    list.add(i - 1, list.removeAt(i))
+                                    dragOffset += stepPx
+                                    dragList = list
+                                }
                             }
-                            else
-                            {
-                                entry.onClick()
-                            }
-                        }
+                        },
+                ) {
+                    // A long press that ends in place must not also count as a tap.
+                    if (dragKey != null || System.currentTimeMillis() - lastDragEnd[0] < 400) return@IconButton
+                    if (isActive)
+                    {
+                        // Re-tapping closes the selected panel.
+                        onSelect(null)
+                    }
+                    else if (entry.hasPanel)
+                    {
+                        // The shared host owns rendering and activation of the original panel.
+                        onSelect(entry.key)
+                    }
+                    else
+                    {
+                        entry.onClick()
                     }
                 }
             }
-            if (pins.atBottom) PinnedKeyChips(pins.keys, maxKeysHeight)
         }
     }
 }
@@ -242,14 +365,15 @@ private fun IconButton(
     tooltip: String,
     active: Boolean,
     iconBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 )
 {
     val bg = if (active) RlPalette.AccentSurface else Color.Transparent
     val border = if (active) RlPalette.Accent else Color.Transparent
     Box(
-        Modifier
-            .size(32.dp)
+        modifier
+            .size(NAV_ICON_SIZE)
             .clip(RoundedCornerShape(2.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(2.dp))

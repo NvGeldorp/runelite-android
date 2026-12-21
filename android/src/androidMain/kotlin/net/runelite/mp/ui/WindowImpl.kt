@@ -105,20 +105,45 @@ object WindowImpl
         val isWatch = remember { net.runelite.mp.update.UpdateGate.isWatch(context) }
         val showChrome = bootComplete.value && !isWatch
         val panelOpen = showChrome && selectedKey.value != null
+        // The icon bar either sits beside the game (solid), floats over the game's right
+        // edge (transparent), or is collapsed to a small tab (hidden).
+        val navInRow = showChrome && !touch.navHidden && !touch.navTransparent
+        val navOverGame = showChrome && !touch.navHidden && touch.navTransparent
+        val navTab = showChrome && touch.navHidden
+        val onNavSelect: (String?) -> Unit = { key ->
+            selectedKey.value = key
+            if (key != NAV_KEY_PLUGINS) configTarget.value = null
+        }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             Row(Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     gameContent()
-                    // Overlay mode: the panel floats over the right edge of the game, which
-                    // keeps its full size instead of shrinking beside the panel.
-                    if (panelOpen && touch.panelOverlay)
+                    // Things that float over the right edge of the game, which keeps its full
+                    // size: the panel in overlay mode, the transparent icon bar, the hidden-bar tab.
+                    if (showChrome && ((panelOpen && touch.panelOverlay) || navOverGame || navTab))
                     {
                         RuneLiteMenuTheme {
-                            PanelFrame(
-                                widthDp = touch.panelWidthDp,
-                                alpha = touch.panelOpacity,
-                                modifier = Modifier.align(Alignment.CenterEnd),
-                            )
+                            Row(Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
+                                if (panelOpen && touch.panelOverlay)
+                                {
+                                    PanelFrame(widthDp = touch.panelWidthDp, alpha = touch.panelOpacity, modifier = Modifier)
+                                }
+                                if (navOverGame)
+                                {
+                                    NavIconStrip(
+                                        width = ICON_WIDTH,
+                                        selected = selectedKey.value,
+                                        onSelect = onNavSelect,
+                                        overlayAlpha = touch.navOpacity,
+                                    )
+                                }
+                                if (navTab)
+                                {
+                                    Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                        HiddenNavTab()
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -129,17 +154,42 @@ object WindowImpl
                         {
                             PanelFrame(widthDp = touch.panelWidthDp, alpha = 1f, modifier = Modifier)
                         }
-                        NavIconStrip(
-                            width = ICON_WIDTH,
-                            selected = selectedKey.value,
-                            onSelect = { key ->
-                                selectedKey.value = key
-                                if (key != NAV_KEY_PLUGINS) configTarget.value = null
-                            },
-                        )
+                        if (navInRow)
+                        {
+                            NavIconStrip(
+                                width = ICON_WIDTH,
+                                selected = selectedKey.value,
+                                onSelect = onNavSelect,
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+
+    /** What is left of a hidden icon bar: a small tab on the right edge. Tap it, or swipe it
+     *  to the left, to bring the bar back. */
+    @Composable
+    private fun HiddenNavTab()
+    {
+        val shape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp)
+        Box(
+            Modifier
+                .width(20.dp)
+                .height(64.dp)
+                .clip(shape)
+                .background(RlPalette.DarkerGray.copy(alpha = 0.7f))
+                .clickable { net.runelite.mp.ui.bridge.TouchSettings.saveNavHidden(false) }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures { change, delta ->
+                        change.consume()
+                        if (delta < -8f) net.runelite.mp.ui.bridge.TouchSettings.saveNavHidden(false)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("«", color = RlPalette.TextSecondary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 

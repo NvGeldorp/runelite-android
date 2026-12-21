@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,6 +41,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,6 +92,7 @@ internal object SwingMirror
     private val DEFAULT_TOUCH = setOf(
         "com.alchledger.AlchLedgerPanel",
         "com.highalchemytracker.HighAlchemyTrackerPanel",
+        "net.runelite.client.plugins.grandexchange.GrandExchangePanel",
     )
 
     private fun configKey(panelClass: String) = "touchView." + panelClass
@@ -509,6 +513,16 @@ private fun RenderNode(node: MNode, modifier: Modifier = Modifier)
                         onEdt { if (node.ref.text != value) node.ref.text = value }
                     },
                     singleLine = true,
+                    // The keyboard's search key acts as Enter: fields like the Grand Exchange
+                    // search only look up prices from their ActionListener.
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        val value = text
+                        onEdt {
+                            if (node.ref.text != value) node.ref.text = value
+                            (node.ref as? javax.swing.JTextField)?.postActionEvent()
+                        }
+                    }),
                     textStyle = TextStyle(color = RlPalette.TextPrimary, fontSize = 16.sp),
                     cursorBrush = SolidColor(RlPalette.BrandOrange),
                     modifier = Modifier.fillMaxWidth(),
